@@ -2,6 +2,7 @@
 .github
 .vscode
 preuves/
+docs/
 *.log
 .env
 .env.*
