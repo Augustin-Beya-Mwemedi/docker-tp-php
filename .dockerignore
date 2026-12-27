@@ -1,0 +1,12 @@
+.git
+.github
+.vscode
+preuves/
+*.log
+.env
+.env.*
+!.env.example
+compose*.yaml
+README.md
+Dockerfile
+secrets/
