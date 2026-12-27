@@ -1,0 +1,69 @@
+name: CD - Build, Push & Smoke Test
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      # 1. Récupérer le dépôt
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Extraire le tag sans le préfixe 'v' (ex: v1.2.0 -> 1.2.0)
+      - name: Extract version tag
+        id: version
+        run: echo "TAG=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 2. Construire l'image avec le tag Git
+      - name: Build image
+        run: |
+          IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/mon-app-php:${{ steps.version.outputs.TAG }}"
+          docker build -t "$IMAGE" .
+
+      # 3. Se connecter au registre avec des secrets
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # 4. Publier l'image
+      - name: Push image
+        run: |
+          IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/mon-app-php:${{ steps.version.outputs.TAG }}"
+          docker push "$IMAGE"
+
+      # 5. Exécuter le conteneur & 6. Smoke test sur /health.php
+      - name: Run container and smoke test /health.php
+        run: |
+          IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/mon-app-php:${{ steps.version.outputs.TAG }}"
+          docker run -d --name app_smoke -p 8080:80 "$IMAGE"
+
+          cleanup() {
+            docker logs app_smoke || true
+            docker rm -f app_smoke || true
+          }
+          trap cleanup EXIT
+
+          ok=0
+          for i in $(seq 1 20); do
+            BODY=$(curl -fsS "http://127.0.0.1:8080/health.php" || true)
+            if echo "$BODY" | grep -qiE '(^|[^a-z])ok([^a-z]|$)|"status"[[:space:]]*:[[:space:]]*"ok"'; then
+              echo "Smoke test OK: $BODY"
+              ok=1
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$ok" -ne 1 ]; then
+            echo "Smoke test FAILED on /health.php"
+            exit 1
+          fi
